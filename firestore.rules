@@ -1,0 +1,126 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ============================================================
+    // دكاترة الامتياز — قواعد Firestore (مشروع imtiaz-doctors)
+    // النشر: firebase deploy --only firestore:rules
+    //        (أو من Firebase Console ← Firestore ← Rules)
+    // لم تُنشر بعد — راجع README.md قسم Firebase قبل النشر.
+    //
+    // نموذج الإدارة (Admin model):
+    // - مجموعة `admins` فيها مستند لكل أدمن، ومعرّف المستند = uid الأدمن.
+    // - أوّل أدمن لازم يتعمل يدوياً من Firebase Console (أو Admin SDK)
+    //   بعد ما ينشئ حسابه بالإيميل/كلمة السر؛ بعدها الأدمن الحالي هو
+    //   بس اللي يقدر يضيف أو يشيل أدمنز تانيين.
+    // - الأدمن بس اللي يقرأ البلاغات ويراجعها (تأكيد/رفض) — المُبلِّغ
+    //   بيشوف حالة بلاغه من النسخة المحلية على جهازه، مش من السحابة.
+    // - البلاغات لا تُحذف من السحابة إلا بواسطة أدمن (سجل تدقيق).
+    //
+    // نموذج الخصوصية:
+    // - رقم التليفون لا يتزامن أبداً في مجموعة `patients` العامة
+    //   (المجموعة مقروءة لأي مستخدم مسجّل). الرقم بيروح بس في مستند
+    //   `agreements` (مقروء لطرفي الاتفاق فقط)، وبيظهر في الواجهة بعد
+    //   تأكيد الطرفين — زي سلوك التطبيق المحلي بالظبط.
+    // - البلاغ لازم يكون مرتبطاً باتفاق حقيقي، والمُبلِّغ لازم يكون
+    //   طرفاً فيه (دكتور الاتفاق).
+    // ============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function agreementDoc(agreementId) {
+      return get(/databases/$(database)/documents/agreements/$(agreementId));
+    }
+
+    function isAgreementParty(agreementId) {
+      return isSignedIn()
+        && (agreementDoc(agreementId).data.doctorUid == request.auth.uid
+          || agreementDoc(agreementId).data.patientUid == request.auth.uid);
+    }
+
+    // ---- الأدمنز: أدمن حالي بس ----
+    match /admins/{uid} {
+      allow read, write: if isAdmin();
+    }
+
+    // ---- ملفات الدكاترة: قراءة لأي مسجّل، كتابة لصاحب الملف بس ----
+    match /doctors/{uid} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(uid);
+      allow delete: if isAdmin();
+    }
+
+    // ---- الحالات المتطوعة: قراءة لأي مسجّل (قائمة عامة من غير تليفونات)،
+    // كتابة لصاحب الملف أو صاحب التسجيل (ownerUid) بس ----
+    match /patients/{id} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && (id == request.auth.uid
+          || request.resource.data.ownerUid == request.auth.uid);
+      allow update: if isSignedIn()
+        && (id == request.auth.uid
+          || resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // ---- الاتفاقات: طرفا الاتفاق والأدمن بس ----
+    match /agreements/{id} {
+      allow read: if isSignedIn()
+        && (resource.data.doctorUid == request.auth.uid
+          || resource.data.patientUid == request.auth.uid)
+        || isAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.doctorUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && (resource.data.doctorUid == request.auth.uid
+          || resource.data.patientUid == request.auth.uid)
+        || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // ---- رسائل الشات: طرفا الاتفاق والأدمن بس ----
+    match /messages/{id} {
+      allow read: if isAgreementParty(resource.data.agreementId) || isAdmin();
+      allow create: if isAgreementParty(request.resource.data.agreementId)
+        && request.resource.data.from in ['doctor', 'patient', 'system']
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0;
+      allow update, delete: if false;
+    }
+
+    // ---- البلاغات: الإنشاء للمُبلِّغ (دكتور الاتفاق)، والقراءة والمراجعة
+    // للأدمن فقط. الحالة المُبلَّغ عنها تقدر تضيف ردّها (حقل response بس). ----
+    match /reports/{id} {
+      allow create: if isSignedIn()
+        && request.resource.data.reporterUid == request.auth.uid
+        && isAgreementParty(request.resource.data.agreementId);
+      allow read: if isAdmin();
+      allow update: if isAdmin()
+        || (isSignedIn()
+          && resource.data.patientUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['response']));
+      allow delete: if isAdmin();
+    }
+
+    // ---- التقييمات: الإنشاء لطرفي الاتفاق، والقراءة للطرفين والأدمن ----
+    match /ratings/{id} {
+      allow create: if isAgreementParty(request.resource.data.agreementId)
+        && request.resource.data.stars is int
+        && request.resource.data.stars >= 1
+        && request.resource.data.stars <= 5;
+      allow read: if isAgreementParty(resource.data.agreementId) || isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}

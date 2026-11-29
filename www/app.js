@@ -1,6 +1,10 @@
 /* دكاترة الامتياز — MVP بدون سيرفر، كل البيانات في localStorage
    الإصدار 2: بلاغات بمراجعة، بلوك متدرج حسب المخالفات المؤكدة مع انتهاء
-   تلقائي، إلغاء/إعادة حجز، توثيق دكتور، لوحة إدارة، مطابقة مقترحة. */
+   تلقائي، إلغاء/إعادة حجز، توثيق دكتور، لوحة إدارة، مطابقة مقترحة.
+   الإصدار 2.1: ربط Firebase (Auth + Firestore) — localStorage يبقى
+   مخزناً محلياً/أوفلاين، والمزامنة لـ Firestore بتحصل لما المستخدم
+   مسجّل دخول وأونلاين. من غير تسجيل دخول، البيانات التجريبية بتفضل
+   محلية زي ما هي. */
 'use strict';
 
 var STORAGE_KEY = 'imtiaz_doctors_v2';
@@ -22,6 +26,509 @@ var DOCTOR_VIOLATIONS = {
 
 var STAGES = ['طلب', 'تأكيد', 'تذكير', 'حضور', 'مكتمل'];
 var FINAL_STAGES = ['ملغي', 'مكتمل'];
+
+/* ---------- Firebase: الإعدادات والجسر ----------
+   الجسر الحقيقي في www/firebase.js (ES module بيحمّل الـ SDK من الـ CDN
+   وينشئ window.ImtiazFirebase). كل الكود هنا بيكلم الجسر بس، فلو الـ SDK
+   متحملش (أوفلاين) كل حاجة بتفضل محلية من غير ما التطبيق يقع.
+   firebaseConfig من ~/workspace/apps/imtiaz-doctors.firebase-config.json
+   (مشروع imtiaz-doctors). */
+var FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyA4k4BzfeWX6tA6PnkWJACZ0idkLVZOVVg',
+  authDomain: 'imtiaz-doctors.firebaseapp.com',
+  projectId: 'imtiaz-doctors',
+  storageBucket: 'imtiaz-doctors.firebasestorage.app',
+  messagingSenderId: '1019558729391',
+  appId: '1:1019558729391:web:7c33d8607b22d9de98665a'
+};
+var SYNC_DEBOUNCE_MS = 800;
+
+/* حالة المصادقة والمزامنة (ذاكرة فقط — مش بتتخزن غير authUid/authRole). */
+var authUser = null;        /* { uid, email } أو null */
+var authRole = 'doctor';    /* doctor | patient */
+var fbReady = false;        /* الجسر اتحمّل وبقى متاح */
+var fbUnsubs = [];          /* إلغاء اشتراكات onSnapshot عند الخروج */
+var fbSyncTimer = null;
+var fbSyncStatus = 'local'; /* local | syncing | synced | error */
+var fbLoadedOnce = false;   /* اتحمّلت بيانات السحابة مرة بعد الدخول */
+
+function fb() {
+  try {
+    if (typeof window !== 'undefined' && window.ImtiazFirebase && window.ImtiazFirebase.available) return window.ImtiazFirebase;
+  } catch (e) {}
+  return null;
+}
+
+function firebaseAuthErrorMessage(code) {
+  var map = {
+    'auth/email-already-in-use': 'الإيميل ده مسجّل بالفعل — جرّب تسجيل الدخول.',
+    'auth/invalid-email': 'صيغة الإيميل غير صحيحة.',
+    'auth/weak-password': 'كلمة السر ضعيفة — لازم 6 أحرف على الأقل.',
+    'auth/user-not-found': 'مفيش حساب بالإيميل ده — أنشئ حساباً جديداً.',
+    'auth/wrong-password': 'كلمة السر غير صحيحة.',
+    'auth/invalid-credential': 'بيانات الدخول غير صحيحة — اتأكد من الإيميل وكلمة السر.',
+    'auth/too-many-requests': 'محاولات كثيرة — استنى شوية وحاول تاني.',
+    'auth/network-request-failed': 'مفيش اتصال بالإنترنت — اتأكد من الشبكة وحاول تاني.',
+    'auth/operation-not-allowed': 'تسجيل الدخول بالإيميل غير مفعّل في المشروع.'
+  };
+  return map[code] || ('خطأ في المصادقة' + (code ? ' (' + code + ')' : ''));
+}
+
+/* هاش صغير ثابت — معرّف deterministic لرسالة الشات عشان إعادة
+   المزامنة متكرّرش نفس الرسالة في Firestore. */
+function simpleHash(s) {
+  var h = 0;
+  for (var i = 0; i < s.length; i++) { h = ((h << 5) - h + s.charCodeAt(i)) | 0; }
+  return (h < 0 ? -h : h).toString(36);
+}
+
+function msgDocId(agreementId, index, msg) {
+  return agreementId + '_' + index + '_' + simpleHash((msg.from || '') + '|' + (msg.text || ''));
+}
+
+/* Firestore بيرجع Timestamps؛ نحوّلها لنص ISO زي باقي الحالة المحلية. */
+function normalizeRemoteValue(v) {
+  if (v && typeof v === 'object' && typeof v.toDate === 'function') {
+    try { return v.toDate().toISOString(); } catch (e) { return v; }
+  }
+  return v;
+}
+
+function normalizeRemoteDoc(d) {
+  var out = {};
+  Object.keys(d || {}).forEach(function (k) { out[k] = normalizeRemoteValue(d[k]); });
+  return out;
+}
+
+/* ---------- تحويل الحالة المحلية لمستندات Firestore (دوال نقية) ----------
+   القاعدة: رقم التليفون لا يتزامن أبداً في مجموعة patients العامة
+   (المجموعة مقروءة لأي مستخدم مسجّل). الرقم بيروح بس في مستند الاتفاق
+   (مقروء لطرفي الاتفاق بس حسب firestore.rules)، وبيظهر في الواجهة
+   بعد تأكيد الطرفين زي ما كان. */
+function doctorDocForFirestore(st, uid) {
+  var d = st.doctor || {};
+  return {
+    uid: uid, name: d.name || '', university: d.university || '', hospital: d.hospital || '',
+    area: d.area || '', specialty: d.specialty || '', verified: !!d.verified,
+    points: d.points || 0, offences: d.offences || 0, status: d.status || '',
+    examDate: st.examDate || '', examArea: st.examArea || '',
+    neededDiag: st.neededDiag || '', casesNeeded: st.casesNeeded || 1
+  };
+}
+
+function patientProfileDocForFirestore(profile) {
+  return {
+    uid: profile.uid, name: profile.name || '', email: profile.email || '',
+    diag: profile.diag || '', area: profile.area || '', district: profile.district || '',
+    times: profile.times || '', baseCommitment: 80, commitment: 80,
+    points: 0, offences: 0, status: 'متاح', block: null, suspended: false
+  };
+}
+
+/* مستند مريض عام — من غير رقم التليفون. بيتزامن بس المتطوعين اللي
+   اتسجلوا من الجهاز ده وهم مسجّلين دخول (ownerUid موجود). حالات البذرة
+   التجريبية (p1..p8) بتفضل محلية ومبتتزامنش. */
+function patientDocForFirestore(p) {
+  return {
+    id: p.id, ownerUid: p.ownerUid || null, name: p.name, diag: p.diag, area: p.area,
+    district: p.district, times: p.times, baseCommitment: p.baseCommitment,
+    commitment: p.commitment, points: p.points || 0, offences: p.offences || 0,
+    status: p.status || 'متاح', block: p.block || null,
+    lastBlockOffences: p.lastBlockOffences || 0, suspended: !!p.suspended
+  };
+}
+
+function agreementDocForFirestore(st, ag) {
+  var p = findPatient(st, ag.patientId);
+  return {
+    id: ag.id, doctorUid: ag.doctorUid || null, patientUid: ag.patientUid || null,
+    patientId: ag.patientId, patientName: ag.patientName, diag: ag.diag,
+    examDate: ag.examDate, stage: ag.stage, stageIndex: ag.stageIndex,
+    created: ag.created, rating: ag.rating, ratingComment: ag.ratingComment || '',
+    doctorRating: ag.doctorRating, doctorRatingComment: ag.doctorRatingComment || '',
+    patientConfirmed: !!ag.patientConfirmed, meetingPlace: ag.meetingPlace || '',
+    meetingTime: ag.meetingTime || '', reminders: ag.reminders || [],
+    patientPhone: (p && p.phone) || ''
+  };
+}
+
+function messageDocForFirestore(agreementId, msg) {
+  return { agreementId: agreementId, from: msg.from || 'doctor', text: msg.text || '' };
+}
+
+function reportDocForFirestore(st, rep) {
+  var p = findPatient(st, rep.patientId);
+  return {
+    id: rep.id, reporterUid: rep.reporterUid || st.authUid || null,
+    patientId: rep.patientId, patientName: rep.patientName,
+    patientUid: (p && p.ownerUid) || null,
+    agreementId: rep.agreementId, type: rep.type, label: rep.label,
+    points: rep.points, totalPoints: rep.totalPoints || 0, action: rep.action || '',
+    details: rep.details || '', response: rep.response || '',
+    status: rep.status || 'pending', date: rep.date || todayISO()
+  };
+}
+
+function ratingDocForFirestore(st, ag, by) {
+  var isDoctor = by === 'doctor';
+  return {
+    id: ag.id + '_' + by, agreementId: ag.id,
+    doctorUid: ag.doctorUid || st.authUid || null,
+    patientId: ag.patientId, patientName: ag.patientName,
+    raterUid: st.authUid || null, by: by,
+    stars: isDoctor ? ag.rating : ag.doctorRating,
+    comment: isDoctor ? (ag.ratingComment || '') : (ag.doctorRatingComment || ''),
+    date: todayISO()
+  };
+}
+
+/* ---------- دمج بيانات السحابة في الحالة المحلية (دوال نقية) ---------- */
+function mergeRemoteDoctor(st, doc) {
+  if (!doc) return st;
+  var d = st.doctor;
+  ['name', 'university', 'hospital', 'area', 'specialty', 'status'].forEach(function (k) {
+    if (typeof doc[k] === 'string' && doc[k]) d[k] = doc[k];
+  });
+  if (typeof doc.verified === 'boolean') d.verified = doc.verified;
+  if (typeof doc.points === 'number') d.points = doc.points;
+  if (typeof doc.offences === 'number') d.offences = doc.offences;
+  ['examDate', 'examArea', 'neededDiag'].forEach(function (k) {
+    if (typeof doc[k] === 'string' && doc[k]) st[k] = doc[k];
+  });
+  if (typeof doc.casesNeeded === 'number') st.casesNeeded = clamp(Math.round(doc.casesNeeded) || 1, 1, 5);
+  refreshDoctorBlock(st);
+  return st;
+}
+
+function mergeRemotePatientProfile(st, doc) {
+  if (!doc) return st;
+  st.patientProfile = {
+    uid: doc.uid || st.authUid || '', name: doc.name || '', email: doc.email || '',
+    diag: doc.diag || '', area: doc.area || '', district: doc.district || '',
+    times: doc.times || ''
+  };
+  return st;
+}
+
+function mergeRemotePatient(st, doc) {
+  if (!doc || !doc.id) return st;
+  var existing = findPatient(st, doc.id);
+  if (existing) {
+    ['name', 'diag', 'area', 'district', 'times', 'status'].forEach(function (k) {
+      if (typeof doc[k] === 'string' && doc[k]) existing[k] = doc[k];
+    });
+    /* commitment مشتق من baseCommitment والنقاط — لا يُنسخ مباشرةً من
+       السحابة؛ يُعاد حسابه في refreshPatientBlock. */
+    if (typeof doc.baseCommitment === 'number') existing.baseCommitment = doc.baseCommitment;
+    if (typeof doc.points === 'number') existing.points = doc.points;
+    if (typeof doc.offences === 'number') existing.offences = doc.offences;
+    if (typeof doc.baseCommitment === 'number') existing.baseCommitment = doc.baseCommitment;
+    if (doc.block !== undefined) existing.block = doc.block;
+    if (typeof doc.suspended === 'boolean') existing.suspended = doc.suspended;
+    refreshPatientBlock(st, existing);
+  } else {
+    var p = {
+      id: doc.id, name: doc.name || 'مريض', diag: doc.diag || 'باطنة',
+      area: doc.area || 'القاهرة', district: doc.district || doc.area || 'القاهرة',
+      phone: '', baseCommitment: doc.baseCommitment || 80,
+      commitment: doc.commitment || 80, points: doc.points || 0,
+      offences: doc.offences || 0, times: doc.times || 'حسب الاتفاق',
+      status: 'متاح', block: doc.block || null,
+      lastBlockOffences: doc.lastBlockOffences || 0, suspended: !!doc.suspended
+    };
+    if (doc.ownerUid) p.ownerUid = doc.ownerUid;
+    p.commitment = commitmentOf(p);
+    st.patients.push(p);
+    refreshPatientBlock(st, p);
+  }
+  return st;
+}
+
+function mergeRemoteAgreement(st, doc) {
+  if (!doc || !doc.id) return st;
+  var ag = st.agreements.find(function (a) { return a.id === doc.id; });
+  if (!ag) {
+    ag = {
+      id: doc.id, patientId: doc.patientId, patientName: doc.patientName || '',
+      diag: doc.diag || '', examDate: doc.examDate || st.examDate,
+      stage: doc.stage || 'طلب', stageIndex: typeof doc.stageIndex === 'number' ? doc.stageIndex : 0,
+      created: doc.created || todayISO(), rating: doc.rating || null,
+      ratingComment: doc.ratingComment || '', doctorRating: doc.doctorRating || null,
+      doctorRatingComment: doc.doctorRatingComment || '', patientConfirmed: !!doc.patientConfirmed,
+      meetingPlace: doc.meetingPlace || '', meetingTime: doc.meetingTime || '10:00 صباحاً',
+      reminders: Array.isArray(doc.reminders) ? doc.reminders : null
+    };
+    if (!ag.reminders) ag.reminders = buildReminders(ag);
+    st.agreements.push(ag);
+  } else {
+    ['patientName', 'diag', 'examDate', 'stage', 'meetingPlace', 'meetingTime', 'ratingComment', 'doctorRatingComment'].forEach(function (k) {
+      if (doc[k] !== undefined && doc[k] !== null) ag[k] = doc[k];
+    });
+    if (typeof doc.stageIndex === 'number') { ag.stage = doc.stage || ag.stage; ag.stageIndex = doc.stageIndex; }
+    if (doc.rating !== undefined) ag.rating = doc.rating;
+    if (doc.doctorRating !== undefined) ag.doctorRating = doc.doctorRating;
+    if (typeof doc.patientConfirmed === 'boolean') ag.patientConfirmed = doc.patientConfirmed;
+    if (Array.isArray(doc.reminders) && doc.reminders.length) ag.reminders = doc.reminders;
+  }
+  if (doc.doctorUid) ag.doctorUid = doc.doctorUid;
+  if (doc.patientUid) ag.patientUid = doc.patientUid;
+  /* رقم التليفون بييجي من مستند الاتفاق (للطرفين بس) — مش من patients. */
+  if (doc.patientPhone) {
+    var p = findPatient(st, ag.patientId);
+    if (p && !p.phone) p.phone = doc.patientPhone;
+  }
+  return st;
+}
+
+function mergeRemoteMessages(st, agreementId, msgs) {
+  if (!Array.isArray(msgs)) return st;
+  var sorted = msgs.slice().sort(function (a, b) {
+    var ai = parseInt(String(a.id || '').split('_')[1] || '0', 10);
+    var bi = parseInt(String(b.id || '').split('_')[1] || '0', 10);
+    return ai - bi;
+  });
+  st.chats[agreementId] = sorted.map(function (m) {
+    return { from: m.from || 'doctor', text: m.text || '' };
+  });
+  return st;
+}
+
+function mergeRemoteReport(st, doc) {
+  if (!doc || !doc.id) return st;
+  var rep = st.reports.find(function (r) { return r.id === doc.id; });
+  if (!rep) {
+    st.reports.push({
+      id: doc.id, patientId: doc.patientId || '', patientName: doc.patientName || '',
+      agreementId: doc.agreementId || '', type: doc.type || '', label: doc.label || '',
+      points: doc.points || 0, totalPoints: doc.totalPoints || 0,
+      action: doc.action || '', details: doc.details || '', response: doc.response || '',
+      status: doc.status || 'pending', date: doc.date || todayISO()
+    });
+  } else {
+    if (doc.status) rep.status = doc.status;
+    if (doc.action) rep.action = doc.action;
+    if (doc.response !== undefined) rep.response = doc.response;
+    if (typeof doc.totalPoints === 'number') rep.totalPoints = doc.totalPoints;
+  }
+  return st;
+}
+
+function isSeedPatientId(id) {
+  return /^p[1-8]$/.test(String(id || ''));
+}
+
+/* ---------- المزامنة والاشتراكات اللحظية ---------- */
+function scheduleSync() {
+  if (!fb() || !authUser) return;
+  if (typeof setTimeout === 'undefined') return;
+  if (fbSyncTimer) clearTimeout(fbSyncTimer);
+  fbSyncTimer = setTimeout(function () { syncAllToFirestore(); }, SYNC_DEBOUNCE_MS);
+}
+
+async function syncAllToFirestore() {
+  var bridge = fb();
+  if (!bridge || !authUser || !state) return { ok: false, error: 'not signed in' };
+  fbSyncStatus = 'syncing';
+  renderSyncStatus();
+  try {
+    if (authRole === 'doctor') {
+      await bridge.saveDoc('doctors', authUser.uid, doctorDocForFirestore(state, authUser.uid));
+    } else if (state.patientProfile) {
+      await bridge.saveDoc('patients', authUser.uid, patientProfileDocForFirestore(state.patientProfile));
+    }
+    var i, ag, msgs;
+    for (i = 0; i < state.agreements.length; i++) {
+      ag = state.agreements[i];
+      if (ag.doctorUid !== authUser.uid && ag.patientUid !== authUser.uid) continue;
+      await bridge.saveDoc('agreements', ag.id, agreementDocForFirestore(state, ag));
+      msgs = state.chats[ag.id] || [];
+      for (var j = 0; j < msgs.length; j++) {
+        await bridge.saveDoc('messages', msgDocId(ag.id, j, msgs[j]), messageDocForFirestore(ag.id, msgs[j]));
+      }
+      if (ag.rating) await bridge.saveDoc('ratings', ag.id + '_doctor', ratingDocForFirestore(state, ag, 'doctor'));
+      if (ag.doctorRating) await bridge.saveDoc('ratings', ag.id + '_patient', ratingDocForFirestore(state, ag, 'patient'));
+    }
+    for (i = 0; i < state.patients.length; i++) {
+      var p = state.patients[i];
+      if (p.ownerUid === authUser.uid && !isSeedPatientId(p.id)) {
+        await bridge.saveDoc('patients', p.id, patientDocForFirestore(p));
+      }
+    }
+    for (i = 0; i < state.reports.length; i++) {
+      var rep = state.reports[i];
+      if (rep.reporterUid === authUser.uid || !rep.reporterUid) {
+        await bridge.saveDoc('reports', rep.id, reportDocForFirestore(state, rep));
+      }
+    }
+    fbSyncStatus = 'synced';
+  } catch (e) {
+    fbSyncStatus = 'error';
+  }
+  renderSyncStatus();
+  return { ok: fbSyncStatus === 'synced' };
+}
+
+function stopFirestoreSubscriptions() {
+  fbUnsubs.forEach(function (u) { try { u(); } catch (e) {} });
+  fbUnsubs = [];
+}
+
+function subscribeFirestore() {
+  var bridge = fb();
+  if (!bridge || !authUser || !state) return;
+  stopFirestoreSubscriptions();
+  var uid = authUser.uid;
+  var field = authRole === 'doctor' ? 'doctorUid' : 'patientUid';
+  try {
+    fbUnsubs.push(bridge.subscribe('agreements', field, '==', uid, function (docs, err) {
+      if (err || !docs) return;
+      docs.forEach(function (d) { mergeRemoteAgreement(state, normalizeRemoteDoc(d)); });
+      saveState(state);
+      renderHome(); renderAgreements(); renderChatSelect();
+    }));
+    fbUnsubs.push(bridge.subscribe('reports', 'reporterUid', '==', uid, function (docs, err) {
+      if (err || !docs) return;
+      docs.forEach(function (d) { mergeRemoteReport(state, normalizeRemoteDoc(d)); });
+      saveState(state);
+      renderAgreements(); renderAdmin();
+    }));
+    if (state.agreements.length) {
+      var ids = state.agreements.map(function (a) { return a.id; }).slice(0, 30);
+      fbUnsubs.push(bridge.subscribe('messages', 'agreementId', 'in', ids, function (docs, err) {
+        if (err || !docs) return;
+        var byAg = {};
+        docs.forEach(function (d) {
+          var dd = normalizeRemoteDoc(d);
+          if (!byAg[dd.agreementId]) byAg[dd.agreementId] = [];
+          byAg[dd.agreementId].push(dd);
+        });
+        Object.keys(byAg).forEach(function (agId) { mergeRemoteMessages(state, agId, byAg[agId]); });
+        saveState(state);
+        renderChat();
+      }));
+    }
+  } catch (e) { /* الاشتراك فشل — التطبيق بيكمل محلي */ }
+}
+
+/* تحميل بيانات السحابة مرة واحدة بعد الدخول ودمجها في الحالة المحلية. */
+async function loadRemoteData() {
+  var bridge = fb();
+  if (!bridge || !authUser || !state) return { ok: false, error: 'not signed in' };
+  var uid = authUser.uid;
+  try {
+    if (authRole === 'doctor') {
+      var docRes = await bridge.getDocOnce('doctors', uid);
+      if (docRes && docRes.exists) mergeRemoteDoctor(state, normalizeRemoteDoc(docRes.data));
+    } else {
+      var patRes = await bridge.getDocOnce('patients', uid);
+      if (patRes && patRes.exists) mergeRemotePatientProfile(state, normalizeRemoteDoc(patRes.data));
+    }
+    var field = authRole === 'doctor' ? 'doctorUid' : 'patientUid';
+    var agRes = await bridge.queryDocs('agreements', field, '==', uid);
+    if (agRes && agRes.ok) {
+      agRes.docs.forEach(function (d) { mergeRemoteAgreement(state, normalizeRemoteDoc(d)); });
+      var ids = state.agreements.map(function (a) { return a.id; }).slice(0, 30);
+      if (ids.length) {
+        var msgRes = await bridge.queryDocs('messages', 'agreementId', 'in', ids);
+        if (msgRes && msgRes.ok) {
+          var byAg = {};
+          msgRes.docs.forEach(function (d) {
+            var dd = normalizeRemoteDoc(d);
+            if (!byAg[dd.agreementId]) byAg[dd.agreementId] = [];
+            byAg[dd.agreementId].push(dd);
+          });
+          Object.keys(byAg).forEach(function (agId) { mergeRemoteMessages(state, agId, byAg[agId]); });
+        }
+      }
+    }
+    var repRes = await bridge.queryDocs('reports', 'reporterUid', '==', uid);
+    if (repRes && repRes.ok) repRes.docs.forEach(function (d) { mergeRemoteReport(state, normalizeRemoteDoc(d)); });
+    fbLoadedOnce = true;
+    saveState(state);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+/* ---------- المصادقة ---------- */
+function handleAuthUser(user, role) {
+  authUser = user || null;
+  if (user) {
+    authRole = role || state.authRole || 'doctor';
+    state.authUid = user.uid;
+    state.authRole = authRole;
+    /* اتفاقات وبلاغات اتعملت محلياً قبل الدخول بتتنسب للحساب ده. */
+    state.agreements.forEach(function (ag) {
+      if (authRole === 'doctor' && !ag.doctorUid) ag.doctorUid = user.uid;
+      if (authRole === 'patient' && !ag.patientUid) ag.patientUid = user.uid;
+    });
+    state.reports.forEach(function (rep) { if (!rep.reporterUid) rep.reporterUid = user.uid; });
+    if (authRole === 'patient' && !state.patientProfile) {
+      state.patientProfile = { uid: user.uid, name: '', email: user.email || '', diag: '', area: '', district: '', times: '' };
+    }
+    saveState(state);
+    loadRemoteData().then(function () {
+      subscribeFirestore();
+      renderAuth(); renderHome(); renderPatients(); renderAgreements(); renderChatSelect(); renderProfile(); renderAdmin();
+    });
+  } else {
+    stopFirestoreSubscriptions();
+    fbLoadedOnce = false;
+    fbSyncStatus = 'local';
+    if (state) { state.authUid = null; saveState(state); }
+    renderAuth();
+  }
+}
+
+async function signUpWithFirebase(email, password, name, role) {
+  var bridge = fb();
+  if (!bridge) return { ok: false, error: 'Firebase غير متاح حالياً — اتأكد من الاتصال بالإنترنت وأعد تحميل التطبيق.' };
+  email = (email || '').trim();
+  if (!email || email.indexOf('@') === -1) return { ok: false, error: 'اكتب بريداً إلكترونياً صحيحاً.' };
+  if (!password || password.length < 6) return { ok: false, error: 'كلمة السر لازم تكون 6 أحرف على الأقل.' };
+  var r = await bridge.signUp(email, password);
+  if (!r.ok) return { ok: false, error: firebaseAuthErrorMessage(r.code) };
+  if (role === 'doctor' && state) {
+    if (name) state.doctor.name = name;
+    state.authRole = 'doctor';
+  }
+  if (role === 'patient' && state) {
+    state.patientProfile = { uid: r.user.uid, name: name || '', email: email, diag: '', area: '', district: '', times: '' };
+    state.authRole = 'patient';
+  }
+  handleAuthUser(r.user, role);
+  return { ok: true, user: r.user };
+}
+
+async function signInWithFirebase(email, password) {
+  var bridge = fb();
+  if (!bridge) return { ok: false, error: 'Firebase غير متاح حالياً — اتأكد من الاتصال بالإنترنت وأعد تحميل التطبيق.' };
+  email = (email || '').trim();
+  if (!email || !password) return { ok: false, error: 'اكتب الإيميل وكلمة السر.' };
+  var r = await bridge.signIn(email, password);
+  if (!r.ok) return { ok: false, error: firebaseAuthErrorMessage(r.code) };
+  handleAuthUser(r.user, state ? state.authRole : 'doctor');
+  return { ok: true, user: r.user };
+}
+
+async function signOutFirebase() {
+  var bridge = fb();
+  if (bridge) { try { await bridge.signOut(); } catch (e) {} }
+  handleAuthUser(null);
+  return { ok: true };
+}
+
+function maybeInitFirebase() {
+  var bridge = fb();
+  if (bridge) {
+    fbReady = true;
+    try {
+      bridge.onAuth(function (user) { handleAuthUser(user); });
+    } catch (e) {}
+    renderAuth();
+  }
+}
 
 function todayISO(now) {
   var d = now ? new Date(now) : new Date();
@@ -174,6 +681,9 @@ function defaultDoctor() {
 function createState() {
   return {
     schemaVersion: SCHEMA_VERSION,
+    authUid: null,          /* Firebase uid بعد تسجيل الدخول — null في الوضع المحلي */
+    authRole: 'doctor',     /* doctor | patient */
+    patientProfile: null,   /* ملف المريض المسجّل دخول (لو الدور patient) */
     doctor: defaultDoctor(),
     examDate: isoDatePlus(7),
     examArea: 'القاهرة',
@@ -194,6 +704,9 @@ function createState() {
 function migrateState(s) {
   var st = createState();
   if (!s || typeof s !== 'object') return st;
+  if (typeof s.authUid === 'string') st.authUid = s.authUid;
+  if (s.authRole === 'doctor' || s.authRole === 'patient') st.authRole = s.authRole;
+  if (s.patientProfile && typeof s.patientProfile === 'object') st.patientProfile = s.patientProfile;
   if (s.doctor && typeof s.doctor === 'object') {
     var d = st.doctor;
     ['name', 'university', 'hospital', 'area', 'specialty', 'idProof', 'status'].forEach(function (k) {
@@ -239,7 +752,9 @@ function migrateState(s) {
         ratingComment: a.ratingComment || '', doctorRating: typeof a.doctorRating === 'number' ? a.doctorRating : null,
         doctorRatingComment: a.doctorRatingComment || '', patientConfirmed: !!a.patientConfirmed,
         meetingPlace: a.meetingPlace || '', meetingTime: a.meetingTime || '10:00 صباحاً',
-        reminders: Array.isArray(a.reminders) ? a.reminders : null
+        reminders: Array.isArray(a.reminders) ? a.reminders : null,
+        doctorUid: typeof a.doctorUid === 'string' ? a.doctorUid : null,
+        patientUid: typeof a.patientUid === 'string' ? a.patientUid : null
       };
       if (!ag.reminders) ag.reminders = buildReminders(ag);
       return ag;
@@ -254,7 +769,8 @@ function migrateState(s) {
         points: typeof r.points === 'number' ? r.points : 0,
         totalPoints: typeof r.totalPoints === 'number' ? r.totalPoints : 0,
         action: r.action || '', details: r.details || '', response: r.response || '',
-        status: r.status || 'confirmed', date: r.date || todayISO()
+        status: r.status || 'confirmed', date: r.date || todayISO(),
+        reporterUid: typeof r.reporterUid === 'string' ? r.reporterUid : null
       };
     });
   }
@@ -286,6 +802,9 @@ function saveState(state) {
   try {
     if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (e) { /* تجاهل */ }
+  /* localStorage هو المخزن المحلي/الأوفلاين؛ المزامنة للسحابة بتحصل
+     (debounced) لما المستخدم مسجّل دخول وFirebase متاح. */
+  scheduleSync();
 }
 
 function exportData(state) {
@@ -473,7 +992,9 @@ function bookPatient(state, patientId, nowStr) {
     patientConfirmed: false,
     meetingPlace: state.doctor.hospital || 'المستشفى',
     meetingTime: '10:00 صباحاً',
-    reminders: null
+    reminders: null,
+    doctorUid: state.authUid || null,
+    patientUid: p.ownerUid || null
   };
   ag.reminders = buildReminders(ag);
   state.agreements.push(ag);
@@ -728,6 +1249,7 @@ function registerVolunteer(state, data) {
   if (!data.district || !data.district.trim()) return { ok: false, error: 'اكتب الحي / المنطقة بالتفصيل' };
   var p = {
     id: 'p' + Date.now().toString(36),
+    ownerUid: state.authUid || null,   /* يربط المتطوع بحسابه لو مسجّل دخول */
     name: 'أ. ' + data.name.trim() + ' (متطوع جديد)',
     diag: data.diag || 'باطنة',
     area: data.area || 'القاهرة',
@@ -1053,6 +1575,42 @@ function renderChat() {
   }
 }
 
+function renderSyncStatus() {
+  if (typeof document === 'undefined') return;
+  var s = el('syncStatus');
+  if (!s) return;
+  if (!authUser) { s.textContent = ''; return; }
+  s.textContent = fbSyncStatus === 'syncing' ? '☁️ جارٍ المزامنة مع Firebase…'
+    : fbSyncStatus === 'synced' ? '☁️ تمت المزامنة مع Firebase — بياناتك محفوظة في السحابة.'
+    : fbSyncStatus === 'error' ? '⚠️ تعذّرت المزامنة — بياناتك محفوظة محلياً وستُزامَن لاحقاً.'
+    : '';
+}
+
+/* حالة الحساب في تبويب "ملفي" — بتتحدث مع تغيّر المصادقة. */
+function renderAuth() {
+  if (typeof document === 'undefined') return;
+  var status = el('authStatus');
+  var signUpBtn = el('authSignUpBtn');
+  var signInBtn = el('authSignInBtn');
+  var signOutBtn = el('authSignOutBtn');
+  if (!status) return;
+  if (authUser) {
+    status.textContent = '✅ مسجّل دخول: ' + (authUser.email || authUser.uid) +
+      ' (' + (authRole === 'doctor' ? 'دكتور امتياز' : 'مريض متطوع') + ') — اتفاقاتك وشاتك بيتزامنوا لحظياً.';
+    if (signUpBtn) signUpBtn.style.display = 'none';
+    if (signInBtn) signInBtn.style.display = 'none';
+    if (signOutBtn) signOutBtn.style.display = '';
+  } else {
+    status.textContent = fbReady
+      ? '📴 وضع تجريبي محلي — مش مسجّل دخول. سجّل دخولك عشان تتزامن بياناتك.'
+      : '📴 وضع تجريبي محلي — مش مسجّل دخول (Firebase غير متاح حالياً، تحقق من الاتصال).';
+    if (signUpBtn) signUpBtn.style.display = '';
+    if (signInBtn) signInBtn.style.display = '';
+    if (signOutBtn) signOutBtn.style.display = 'none';
+  }
+  renderSyncStatus();
+}
+
 function renderProfile() {
   var d = state.doctor;
   el('docNameInput').value = d.name;
@@ -1065,6 +1623,7 @@ function renderProfile() {
   el('docStatus').innerHTML = '<strong>حالة التوثيق:</strong> ' + (d.verified ? '✅ موثّق' : '⚠️ غير موثّق — قدّم الكارنيه أو إثبات القيد، وستتم المراجعة من الإدارة') +
     '<br><strong>الحالة الحالية:</strong> ' + esc(status) +
     '<br><strong>نقاط المخالفة المؤكدة:</strong> ' + d.points + ' (' + d.offences + ' مخالفة مؤكدة)';
+  renderAuth();
 }
 
 function renderAdmin() {
@@ -1158,6 +1717,7 @@ function renderAdmin() {
 
 function init() {
   state = loadState();
+  authRole = state.authRole || 'doctor';
   saveState(state);
   renderHome();
   renderPatients();
@@ -1165,6 +1725,42 @@ function init() {
   renderChatSelect();
   renderProfile();
   renderAdmin();
+  renderAuth();
+
+  /* Firebase: الجسر (module) بيتحمّل بعد app.js، فبنستنى إشارة الجاهزية
+     وكمان بنحاول فوراً لو كان جاهزاً بالفعل. */
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('imtiaz-firebase-ready', maybeInitFirebase);
+  }
+  maybeInitFirebase();
+
+  /* المصادقة — تسجيل / دخول / خروج (البريد وكلمة السر). */
+  el('authSignUpBtn').addEventListener('click', function () {
+    el('authMsg').textContent = '⏳ جارٍ إنشاء الحساب…';
+    state.authRole = el('authRole').value;
+    signUpWithFirebase(el('authEmail').value, el('authPassword').value, el('authName').value, el('authRole').value).then(function (r) {
+      if (!r.ok) { el('authMsg').textContent = '⚠️ ' + r.error; return; }
+      el('authMsg').textContent = '✅ تم إنشاء حسابك وتسجيل دخولك — بياناتك هتتزامن مع Firebase.';
+      el('authPassword').value = '';
+      renderAuth(); renderHome(); renderProfile();
+    });
+  });
+  el('authSignInBtn').addEventListener('click', function () {
+    el('authMsg').textContent = '⏳ جارٍ تسجيل الدخول…';
+    state.authRole = el('authRole').value;
+    signInWithFirebase(el('authEmail').value, el('authPassword').value).then(function (r) {
+      if (!r.ok) { el('authMsg').textContent = '⚠️ ' + r.error; return; }
+      el('authMsg').textContent = '✅ أهلاً بعودتك — تم تحميل بياناتك من Firebase.';
+      el('authPassword').value = '';
+      renderAuth(); renderHome(); renderProfile();
+    });
+  });
+  el('authSignOutBtn').addEventListener('click', function () {
+    signOutFirebase().then(function () {
+      el('authMsg').textContent = '🚪 تم تسجيل الخروج — بياناتك المحلية ما زالت على جهازك.';
+      renderAuth();
+    });
+  });
 
   document.querySelectorAll('.tab').forEach(function (t) {
     t.addEventListener('click', function () { showTab(t.dataset.tab); });
@@ -1315,6 +1911,36 @@ if (typeof module !== 'undefined' && module.exports) {
     exportData: exportData,
     maskPhone: maskPhone,
     validEgyptPhone: validEgyptPhone,
+    /* Firebase — ربط السحابة (دوال نقية قابلة للاختبار + الأوركسترا) */
+    FIREBASE_CONFIG: FIREBASE_CONFIG,
+    firebaseAuthErrorMessage: firebaseAuthErrorMessage,
+    msgDocId: msgDocId,
+    doctorDocForFirestore: doctorDocForFirestore,
+    patientDocForFirestore: patientDocForFirestore,
+    patientProfileDocForFirestore: patientProfileDocForFirestore,
+    agreementDocForFirestore: agreementDocForFirestore,
+    messageDocForFirestore: messageDocForFirestore,
+    reportDocForFirestore: reportDocForFirestore,
+    ratingDocForFirestore: ratingDocForFirestore,
+    mergeRemoteDoctor: mergeRemoteDoctor,
+    mergeRemotePatient: mergeRemotePatient,
+    mergeRemotePatientProfile: mergeRemotePatientProfile,
+    mergeRemoteAgreement: mergeRemoteAgreement,
+    mergeRemoteMessages: mergeRemoteMessages,
+    mergeRemoteReport: mergeRemoteReport,
+    normalizeRemoteDoc: normalizeRemoteDoc,
+    isSeedPatientId: isSeedPatientId,
+    handleAuthUser: handleAuthUser,
+    signUpWithFirebase: signUpWithFirebase,
+    signInWithFirebase: signInWithFirebase,
+    signOutFirebase: signOutFirebase,
+    syncAllToFirestore: syncAllToFirestore,
+    loadRemoteData: loadRemoteData,
+    subscribeFirestore: subscribeFirestore,
+    stopFirestoreSubscriptions: stopFirestoreSubscriptions,
+    getAuthUser: function () { return authUser; },
+    getAuthRole: function () { return authRole; },
+    getFbSyncStatus: function () { return fbSyncStatus; },
     VIOLATIONS: VIOLATIONS,
     DOCTOR_VIOLATIONS: DOCTOR_VIOLATIONS,
     STAGES: STAGES,

@@ -255,6 +255,32 @@
   <!-- ملف الدكتور -->
   <section class="screen hidden" id="screen-profile" role="tabpanel">
     <div class="card">
+      <h2>🔐 حسابي — تسجيل الدخول (Firebase)</h2>
+      <p class="hint">سجّل دخولك عشان اتفاقاتك وشاتك يتزامنوا بين الأجهزة. من غير تسجيل دخول، التطبيق بيشتغل بالبيانات التجريبية المحلية على جهازك بس.</p>
+      <p class="msg" id="authStatus">📴 وضع تجريبي محلي — مش مسجّل دخول.</p>
+      <p class="hint" id="syncStatus"></p>
+      <label for="authName">الاسم (للحساب الجديد):
+        <input type="text" id="authName" placeholder="مثال: د. أحمد محمد">
+      </label>
+      <label for="authEmail">البريد الإلكتروني:
+        <input type="email" id="authEmail" placeholder="example@mail.com" dir="ltr">
+      </label>
+      <label for="authPassword">كلمة السر (6 أحرف على الأقل):
+        <input type="password" id="authPassword" placeholder="••••••••" dir="ltr">
+      </label>
+      <label for="authRole">نوع الحساب:
+        <select id="authRole">
+          <option value="doctor">🩺 دكتور امتياز</option>
+          <option value="patient">👤 مريض متطوع</option>
+        </select>
+      </label>
+      <button class="btn btn-primary" id="authSignUpBtn">🆕 إنشاء حساب جديد</button>
+      <button class="btn btn-primary" id="authSignInBtn">🔑 تسجيل الدخول</button>
+      <button class="btn btn-danger" id="authSignOutBtn">🚪 تسجيل الخروج</button>
+      <p class="msg" id="authMsg"></p>
+    </div>
+
+    <div class="card">
       <h2>👤 ملف الدكتور — التسجيل والتوثيق</h2>
       <p class="hint">التوثيق بالكارنيه أو إثبات القيد هو أساس الثقة في التطبيق. بعد حفظ بياناتك، الإدارة بتراجع الإثبات وتوثّق حسابك من تبويب الإدارة.</p>
       <div id="docStatus"></div>
@@ -347,6 +373,7 @@
     </div>
   </section>
 </div>
+<script type="module" src="firebase.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
