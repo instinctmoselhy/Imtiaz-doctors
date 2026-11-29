@@ -13,25 +13,36 @@
     <p class="subtitle">حالة مؤكدة قبل الامتحان — من غير ما تضيع وقتك</p>
   </header>
 
-  <nav class="tabs" id="tabs">
-    <button class="tab active" data-tab="home">🏠 الرئيسية</button>
-    <button class="tab" data-tab="patients">👥 الحالات</button>
-    <button class="tab" data-tab="agreements">📋 اتفاقاتي</button>
-    <button class="tab" data-tab="chat">💬 الشات</button>
-    <button class="tab" data-tab="volunteer">🤝 تطوع</button>
-    <button class="tab" data-tab="privacy">🔒 الخصوصية</button>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="أقسام التطبيق">
+    <button class="tab active" data-tab="home" role="tab" aria-selected="true" aria-controls="screen-home">🏠 الرئيسية</button>
+    <button class="tab" data-tab="patients" role="tab" aria-selected="false" aria-controls="screen-patients">👥 الحالات</button>
+    <button class="tab" data-tab="agreements" role="tab" aria-selected="false" aria-controls="screen-agreements">📋 اتفاقاتي</button>
+    <button class="tab" data-tab="chat" role="tab" aria-selected="false" aria-controls="screen-chat">💬 الشات</button>
+    <button class="tab" data-tab="volunteer" role="tab" aria-selected="false" aria-controls="screen-volunteer">🤝 تطوع</button>
+    <button class="tab" data-tab="profile" role="tab" aria-selected="false" aria-controls="screen-profile">👤 ملفي</button>
+    <button class="tab" data-tab="admin" role="tab" aria-selected="false" aria-controls="screen-admin">🛡️ الإدارة</button>
+    <button class="tab" data-tab="privacy" role="tab" aria-selected="false" aria-controls="screen-privacy">🔒 الخصوصية</button>
   </nav>
 
   <!-- الرئيسية -->
-  <section class="screen" id="screen-home">
+  <section class="screen" id="screen-home" role="tabpanel">
     <div class="card exam-card">
       <h2>📅 بطاقة الامتحان</h2>
       <div class="countdown"><span id="countNum">—</span><span id="countUnit">يوم متبقٍ</span></div>
-      <p><strong>الدكتور:</strong> <span id="doctorName">د. أحمد محمد — امتياز، جامعة القاهرة</span></p>
-      <label>تاريخ الامتحان:
+      <p><strong>الدكتور:</strong> <span id="doctorName">—</span></p>
+      <p class="warn-banner warn" id="doctorStatus"></p>
+      <label for="examDateInput">تاريخ الامتحان:
         <input type="date" id="examDateInput">
       </label>
-      <label>التخصص:
+      <label for="examAreaInput">منطقة الامتحان:
+        <select id="examAreaInput">
+          <option>القاهرة</option>
+          <option>الجيزة</option>
+          <option>القليوبية</option>
+          <option>الإسكندرية</option>
+        </select>
+      </label>
+      <label for="specialtyInput">التخصص:
         <select id="specialtyInput">
           <option>باطنة</option>
           <option>جراحة</option>
@@ -41,7 +52,7 @@
           <option>عظام</option>
         </select>
       </label>
-      <label>الحالة المطلوبة:
+      <label for="neededInput">الحالة المطلوبة:
         <select id="neededInput">
           <option>سكر</option>
           <option>ضغط</option>
@@ -49,7 +60,7 @@
           <option>قلب</option>
         </select>
       </label>
-      <label>عدد الحالات المطلوبة:
+      <label for="casesNeededInput">عدد الحالات المطلوبة (1–5):
         <input type="number" id="casesNeededInput" min="1" max="5" value="1">
       </label>
       <button class="btn btn-primary" id="saveExamBtn">💾 حفظ بيانات الامتحان</button>
@@ -67,9 +78,15 @@
     </div>
 
     <div class="card">
+      <h2>⭐ حالات مقترحة لك</h2>
+      <p class="hint">اقتراحات حسب التشخيص المطلوب ومنطقة الامتحان ودرجة الالتزام.</p>
+      <div id="suggestedList"></div>
+    </div>
+
+    <div class="card">
       <h2>⏰ التذكيرات قبل الامتحان</h2>
       <ul id="remindersList" class="reminders"></ul>
-      <p class="hint">التذكيرات: عند الاتفاق، وقبل الامتحان بـ 3 أيام، وقبلها بيوم، وصباح يوم الامتحان.</p>
+      <p class="hint">التذكيرات: عند الاتفاق، وقبل الامتحان بـ 3 أيام، وقبلها بيوم (مع زرار تأكيد حضور للحالة)، وصباح يوم الامتحان. التذكيرات بتتبعت فعلاً من تبويب "اتفاقاتي".</p>
     </div>
 
     <div class="card">
@@ -86,27 +103,29 @@
   </section>
 
   <!-- الحالات -->
-  <section class="screen hidden" id="screen-patients">
+  <section class="screen hidden" id="screen-patients" role="tabpanel">
     <div class="card">
       <h2>👥 الحالات المتطوعة</h2>
-      <p class="hint">بيانات عامة بس في الأول — التفاصيل الطبية وأرقام التليفون لا تظهر إلا بعد تأكيد الطرفين.</p>
-      <input type="search" id="searchInput" placeholder="🔍 ابحث بالاسم أو المنطقة…">
+      <p class="hint">بيانات عامة بس في الأول — أرقام التليفون لا تظهر كاملة إلا بعد تأكيد الطرفين.</p>
+      <label for="searchInput">ابحث بالاسم أو المنطقة أو التشخيص:
+        <input type="search" id="searchInput" placeholder="🔍 مثال: محمود، سكر، مدينة نصر…">
+      </label>
       <div class="filters">
-        <select id="filterDiag">
+        <select id="filterDiag" aria-label="فلتر التشخيص">
           <option value="">كل التشخيصات</option>
           <option>سكر</option>
           <option>ضغط</option>
           <option>باطنة</option>
           <option>قلب</option>
         </select>
-        <select id="filterArea">
+        <select id="filterArea" aria-label="فلتر المنطقة">
           <option value="">كل المناطق</option>
           <option>القاهرة</option>
           <option>الجيزة</option>
           <option>القليوبية</option>
           <option>الإسكندرية</option>
         </select>
-        <select id="filterCommit">
+        <select id="filterCommit" aria-label="فلتر درجة الالتزام">
           <option value="0">أي درجة التزام</option>
           <option value="80">التزام 80% فأكثر</option>
           <option value="90">التزام 90% فأكثر</option>
@@ -117,21 +136,24 @@
   </section>
 
   <!-- الاتفاقات -->
-  <section class="screen hidden" id="screen-agreements">
+  <section class="screen hidden" id="screen-agreements" role="tabpanel">
     <div class="card">
       <h2>📋 اتفاقاتي</h2>
-      <p class="hint">مراحل الاتفاق: طلب ← تأكيد ← تذكير ← حضور.</p>
+      <p class="hint">مراحل الاتفاق: طلب ← تأكيد ← تذكير ← حضور ← مكتمل. الإلغاء متاح قبل مرحلة التذكير، وبعدها تواصل مع الإدارة.</p>
       <div id="agreementsList"></div>
       <p class="empty" id="noAgreements">لسه مفيش اتفاقات — اختر حالة من قايمة الحالات واحجزها.</p>
     </div>
 
     <div class="card">
       <h2>⚠️ بلاغ مخالفة</h2>
-      <p class="hint">لو حالة رفضت أو اتأخرت بعد الاتفاق، اعمل بلاغ. النظام متدرج وعادل، والحالة لها حق الرد وتوضيح ظرفها.</p>
-      <label>الحالة:
+      <p class="hint">البلاغ لازم يكون مرتبط باتفاق حقيقي بعد التأكيد، وبيروح للمراجعة الأول — مفيش نقاط بتتحسب قبل ما الإدارة تراجع. الحالة لها حق الرد وتوضيح ظرفها، والمخالفة الأولى المؤكدة إنذار رسمي، والثانية بلوك مؤقت 30 يوم، والثالثة بلوك دائم.</p>
+      <label for="reportPatient">الحالة:
         <select id="reportPatient"></select>
       </label>
-      <label>نوع المخالفة:
+      <label for="reportAgreement">الاتفاق (إلزامي):
+        <select id="reportAgreement"></select>
+      </label>
+      <label for="reportType">نوع المخالفة:
         <select id="reportType">
           <option value="refused_after_confirm">رفض بعد التأكيد النهائي — 3 نقاط</option>
           <option value="no_show">عدم حضور بعد التأكيد — 3 نقاط</option>
@@ -140,29 +162,30 @@
           <option value="late_over_hour">تأخير أكثر من ساعة — نقطة واحدة</option>
         </select>
       </label>
-      <label>تفاصيل:
+      <label for="reportDetails">تفاصيل:
         <textarea id="reportDetails" rows="2" placeholder="اكتب اللي حصل باختصار…"></textarea>
       </label>
-      <button class="btn btn-danger" id="reportBtn">📝 إرسال البلاغ</button>
+      <button class="btn btn-danger" id="reportBtn">📝 إرسال البلاغ للمراجعة</button>
       <p class="msg" id="reportMsg"></p>
       <div id="reportsList"></div>
     </div>
   </section>
 
   <!-- الشات -->
-  <section class="screen hidden" id="screen-chat">
+  <section class="screen hidden" id="screen-chat" role="tabpanel">
     <div class="card">
       <h2>💬 الشات قبل الامتحان</h2>
-      <p class="hint">التواصل الأساسي من الشات الداخلي — رقم التليفون لا يظهر قبل تأكيد الطرفين.</p>
-      <label>الاتفاق:
+      <p class="hint">التواصل الأساسي من الشات الداخلي — رقم التليفون لا يظهر كاملاً قبل تأكيد الطرفين.</p>
+      <label for="chatAgreement">الاتفاق:
         <select id="chatAgreement"></select>
       </label>
       <div class="chat-box" id="chatBox"></div>
       <div class="chat-input">
+        <label for="chatText" class="sr-only">اكتب رسالتك</label>
         <input type="text" id="chatText" placeholder="اكتب رسالتك…">
         <button class="btn btn-primary" id="chatSendBtn">إرسال</button>
       </div>
-      <p class="hint" id="phoneHint">📞 رقم التليفون مخفي — يظهر بعد تأكيد الطرفين.</p>
+      <p class="hint" id="phoneHint">📞 رقم التليفون مخفي — يظهر كاملاً بعد تأكيد الطرفين.</p>
       <div class="quick">
         <button class="chip" data-quick="أهلاً بحضرتك، أنا دكتور الامتياز، وهنرتب معاد الامتحان.">👋 ترحيب</button>
         <button class="chip" data-quick="الامتحان يوم {date} في المستشفى، ممكن تأكد الحضور؟">📅 تأكيد المعاد</button>
@@ -172,7 +195,7 @@
   </section>
 
   <!-- تطوع -->
-  <section class="screen hidden" id="screen-volunteer">
+  <section class="screen hidden" id="screen-volunteer" role="tabpanel">
     <div class="card">
       <h2>🤝 تطوع كمريض</h2>
       <h3>حقوقك</h3>
@@ -191,10 +214,14 @@
 
     <div class="card">
       <h2>📝 تسجيل حالة متطوعة</h2>
-      <label>الاسم الأول:
+      <p class="hint">المتطوع الجديد بيبدأ بدرجة التزام 80% — بتزيد مع التزامك بالمواعيد.</p>
+      <label for="volName">الاسم الأول:
         <input type="text" id="volName" placeholder="مثال: محمد">
       </label>
-      <label>الحالة العامة:
+      <label for="volPhone">رقم التليفون (11 رقم يبدأ بـ 01 — يظهر مقنّعاً قبل التأكيد):
+        <input type="tel" id="volPhone" placeholder="مثال: 01012345678" dir="ltr">
+      </label>
+      <label for="volDiag">الحالة العامة:
         <select id="volDiag">
           <option>سكر</option>
           <option>ضغط</option>
@@ -202,7 +229,7 @@
           <option>قلب</option>
         </select>
       </label>
-      <label>المنطقة:
+      <label for="volArea">المنطقة:
         <select id="volArea">
           <option>القاهرة</option>
           <option>الجيزة</option>
@@ -210,7 +237,10 @@
           <option>الإسكندرية</option>
         </select>
       </label>
-      <label>الأيام والأوقات المتاحة:
+      <label for="volDistrict">الحي / المنطقة بالتفصيل:
+        <input type="text" id="volDistrict" placeholder="مثال: مدينة نصر">
+      </label>
+      <label for="volTimes">الأيام والأوقات المتاحة:
         <input type="text" id="volTimes" placeholder="مثال: السبت والأحد صباحاً">
       </label>
       <label class="consent">
@@ -222,28 +252,97 @@
     </div>
   </section>
 
+  <!-- ملف الدكتور -->
+  <section class="screen hidden" id="screen-profile" role="tabpanel">
+    <div class="card">
+      <h2>👤 ملف الدكتور — التسجيل والتوثيق</h2>
+      <p class="hint">التوثيق بالكارنيه أو إثبات القيد هو أساس الثقة في التطبيق. بعد حفظ بياناتك، الإدارة بتراجع الإثبات وتوثّق حسابك من تبويب الإدارة.</p>
+      <div id="docStatus"></div>
+      <label for="docNameInput">اسم الدكتور:
+        <input type="text" id="docNameInput" placeholder="مثال: د. أحمد محمد">
+      </label>
+      <label for="docUnivInput">الجامعة:
+        <input type="text" id="docUnivInput" placeholder="مثال: جامعة القاهرة">
+      </label>
+      <label for="docHospInput">المستشفى:
+        <input type="text" id="docHospInput" placeholder="مثال: مستشفى القصر العيني">
+      </label>
+      <label for="docAreaInput">المنطقة:
+        <select id="docAreaInput">
+          <option>القاهرة</option>
+          <option>الجيزة</option>
+          <option>القليوبية</option>
+          <option>الإسكندرية</option>
+        </select>
+      </label>
+      <label for="docSpecInput">التخصص:
+        <select id="docSpecInput">
+          <option>باطنة</option>
+          <option>جراحة</option>
+          <option>أطفال</option>
+          <option>نساء وتوليد</option>
+          <option>قلب</option>
+          <option>عظام</option>
+        </select>
+      </label>
+      <label for="docProofInput">إثبات القيد / الكارنيه (صورة أو PDF — يُحفظ اسم الملف فقط في هذه النسخة):
+        <input type="file" id="docProofInput" accept="image/*,.pdf">
+      </label>
+      <p class="hint" id="docProofName"></p>
+      <button class="btn btn-primary" id="saveDoctorBtn">💾 حفظ بيانات الدكتور</button>
+      <p class="msg" id="docMsg"></p>
+    </div>
+  </section>
+
+  <!-- الإدارة -->
+  <section class="screen hidden" id="screen-admin" role="tabpanel">
+    <div class="card">
+      <h2>🛡️ لوحة الإدارة — مراجعة البلاغات</h2>
+      <p class="hint">في هذه النسخة التجريبية، الإدارة محلية على نفس الجهاز. البلاغات المؤكدة هي بس اللي بتحتسب نقاط.</p>
+      <h3>بلاغات على الحالات — قيد المراجعة</h3>
+      <div id="adminReports"></div>
+      <h3>بلاغات على الدكتور — قيد المراجعة</h3>
+      <div id="adminDoctorReports"></div>
+    </div>
+    <div class="card">
+      <h2>🚫 الحالات المحظورة / الموقوفة</h2>
+      <div id="adminBlocked"></div>
+      <h3>إيقاف / إلغاء إيقاف حساب</h3>
+      <div id="adminSuspendList"></div>
+    </div>
+    <div class="card">
+      <h2>👤 توثيق الدكتور</h2>
+      <div id="adminDoctor"></div>
+    </div>
+    <div class="card">
+      <h2>💾 نسخة احتياطية</h2>
+      <p class="hint">حمّل نسخة من كل بيانات التطبيق (اتفاقات، بلاغات، حالات) كملف JSON.</p>
+      <button class="btn btn-primary" id="exportBtn">⬇️ تصدير نسخة احتياطية (JSON)</button>
+    </div>
+  </section>
+
   <!-- الخصوصية -->
-  <section class="screen hidden" id="screen-privacy">
+  <section class="screen hidden" id="screen-privacy" role="tabpanel">
     <div class="card">
       <h2>🔒 الخصوصية والسلامة</h2>
       <ul>
         <li>لا شيء حساس يظهر إلا بعد تأكيد الطرفين، وبأقل قدر ممكن.</li>
-        <li>رقم التليفون مخفي تماماً قبل الاتفاق — التواصل من الشات الداخلي.</li>
+        <li>رقم التليفون يظهر مقنّعاً قبل الاتفاق، وكاملاً فقط بعد تأكيد الطرفين — التواصل الأساسي من الشات الداخلي.</li>
         <li>تفاصيل الحالة الصحية: النوع العام بس في الأول (سكر / ضغط…)، والتفاصيل اللي المريض يوافق يشاركها مع الدكتور.</li>
         <li>الاسم الكامل يظهر يوم المقابلة للتعرف، والمنطقة العامة بس قبلها.</li>
         <li>ممنوع بيع أو مشاركة أي بيانات طبية مع أي طرف ثالث.</li>
         <li>المقابلة في مكان طبي معروف: مستشفى أو عيادة، مش مكان خاص.</li>
-        <li>بلاغات الإساءة تتراجع بسرعة، وحساب المخالف يتوقف لحد انتهاء المراجعة.</li>
-        <li>نفس قواعد الإنذار والبلوك تنطبق على الدكتور لو ألغى حالة اتفق معاها من غير سبب.</li>
+        <li>البلاغات بتتراجع من الإدارة قبل احتساب أي نقاط، والحالة لها حق الرد.</li>
+        <li>نفس قواعد الإنذار والبلوك تنطبق على الدكتور لو ألغى حالة اتفق معاها من غير سبب — وبيتبلّغ عليه من نفس الاتفاق.</li>
       </ul>
-      <h3>🚫 نظام البلوك المتدرج</h3>
+      <h3>🚫 نظام البلوك المتدرج (حسب المخالفات المؤكدة بعد المراجعة)</h3>
       <table class="block-table">
-        <tr><th>النقاط</th><th>الإجراء</th></tr>
-        <tr><td>1 – 2</td><td>⚠️ تنبيه / إنذار رسمي يظهر في الملف</td></tr>
-        <tr><td>3 – 4</td><td>🚫 بلوك مؤقت 30 يوم — يتوقف الحساب عن استقبال طلبات جديدة</td></tr>
-        <tr><td>5 فأكثر</td><td>⛔ بلوك دائم — يحتاج مراجعة من إدارة التطبيق</td></tr>
+        <tr><th>المخالفات المؤكدة</th><th>الإجراء</th></tr>
+        <tr><td>1</td><td>⚠️ إنذار رسمي يظهر في الملف — من غير بلوك</td></tr>
+        <tr><td>2</td><td>🚫 بلوك مؤقت 30 يوم — ينتهي تلقائياً ويظهر تاريخ الانتهاء</td></tr>
+        <tr><td>3 فأكثر</td><td>⛔ بلوك دائم — يحتاج مراجعة من إدارة التطبيق</td></tr>
       </table>
-      <p class="hint">البلوك مش من أول غلطة، والحالة لها حق الرد وتوضيح ظرفها قبل أي إجراء نهائي.</p>
+      <p class="hint">البلوك مش من أول غلطة، والحالة لها حق الرد وتوضيح ظرفها قبل أي إجراء نهائي. البلوك المؤقت بينتهي لوحده بعد 30 يوم.</p>
       <button class="btn" id="resetBtn">🔄 إعادة تعيين بيانات النسخة التجريبية</button>
     </div>
   </section>
