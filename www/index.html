@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>دكاترة الامتياز — حالة مؤكدة قبل الامتحان</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="header">
+    <h1>🩺 دكاترة الامتياز</h1>
+    <p class="subtitle">حالة مؤكدة قبل الامتحان — من غير ما تضيع وقتك</p>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="home">🏠 الرئيسية</button>
+    <button class="tab" data-tab="patients">👥 الحالات</button>
+    <button class="tab" data-tab="agreements">📋 اتفاقاتي</button>
+    <button class="tab" data-tab="chat">💬 الشات</button>
+    <button class="tab" data-tab="volunteer">🤝 تطوع</button>
+    <button class="tab" data-tab="privacy">🔒 الخصوصية</button>
+  </nav>
+
+  <!-- الرئيسية -->
+  <section class="screen" id="screen-home">
+    <div class="card exam-card">
+      <h2>📅 بطاقة الامتحان</h2>
+      <div class="countdown"><span id="countNum">—</span><span id="countUnit">يوم متبقٍ</span></div>
+      <p><strong>الدكتور:</strong> <span id="doctorName">د. أحمد محمد — امتياز، جامعة القاهرة</span></p>
+      <label>تاريخ الامتحان:
+        <input type="date" id="examDateInput">
+      </label>
+      <label>التخصص:
+        <select id="specialtyInput">
+          <option>باطنة</option>
+          <option>جراحة</option>
+          <option>أطفال</option>
+          <option>نساء وتوليد</option>
+          <option>قلب</option>
+          <option>عظام</option>
+        </select>
+      </label>
+      <label>الحالة المطلوبة:
+        <select id="neededInput">
+          <option>سكر</option>
+          <option>ضغط</option>
+          <option>باطنة</option>
+          <option>قلب</option>
+        </select>
+      </label>
+      <label>عدد الحالات المطلوبة:
+        <input type="number" id="casesNeededInput" min="1" max="5" value="1">
+      </label>
+      <button class="btn btn-primary" id="saveExamBtn">💾 حفظ بيانات الامتحان</button>
+      <p class="msg" id="examMsg"></p>
+    </div>
+
+    <div class="card">
+      <h2>📊 ملخص سريع</h2>
+      <div class="stats">
+        <div class="stat"><span>📋 اتفاقات</span><strong id="statAgreements">0</strong></div>
+        <div class="stat"><span>✅ مؤكدة</span><strong id="statConfirmed">0</strong></div>
+        <div class="stat"><span>👥 حالات متاحة</span><strong id="statAvailable">0</strong></div>
+        <div class="stat"><span>🚫 محظورة</span><strong id="statBlocked">0</strong></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>⏰ التذكيرات قبل الامتحان</h2>
+      <ul id="remindersList" class="reminders"></ul>
+      <p class="hint">التذكيرات: عند الاتفاق، وقبل الامتحان بـ 3 أيام، وقبلها بيوم، وصباح يوم الامتحان.</p>
+    </div>
+
+    <div class="card">
+      <h2>🧭 الرحلة في 6 خطوات</h2>
+      <ol class="steps">
+        <li><strong>التسجيل والتوثيق:</strong> الدكتور يتوثق بكارنيه أو إثبات قيد.</li>
+        <li><strong>نشر الطلب:</strong> التخصص والحالة المطلوبة وتاريخ الامتحان والمنطقة.</li>
+        <li><strong>المطابقة:</strong> التطبيق يقترح حالات مناسبة حسب الحالة والمنطقة والتاريخ.</li>
+        <li><strong>التواصل والتأكيد:</strong> شات داخل التطبيق من غير ما أي رقم تليفون يظهر.</li>
+        <li><strong>التذكير:</strong> تذكير للمريض قبل الامتحان بيوم وقبلها بساعات، مع زرار تأكيد حضور.</li>
+        <li><strong>يوم الامتحان والتقييم:</strong> الدكتور يأكد الحضور، والطرفين يقيّموا التجربة.</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- الحالات -->
+  <section class="screen hidden" id="screen-patients">
+    <div class="card">
+      <h2>👥 الحالات المتطوعة</h2>
+      <p class="hint">بيانات عامة بس في الأول — التفاصيل الطبية وأرقام التليفون لا تظهر إلا بعد تأكيد الطرفين.</p>
+      <input type="search" id="searchInput" placeholder="🔍 ابحث بالاسم أو المنطقة…">
+      <div class="filters">
+        <select id="filterDiag">
+          <option value="">كل التشخيصات</option>
+          <option>سكر</option>
+          <option>ضغط</option>
+          <option>باطنة</option>
+          <option>قلب</option>
+        </select>
+        <select id="filterArea">
+          <option value="">كل المناطق</option>
+          <option>القاهرة</option>
+          <option>الجيزة</option>
+          <option>القليوبية</option>
+          <option>الإسكندرية</option>
+        </select>
+        <select id="filterCommit">
+          <option value="0">أي درجة التزام</option>
+          <option value="80">التزام 80% فأكثر</option>
+          <option value="90">التزام 90% فأكثر</option>
+        </select>
+      </div>
+      <div id="patientsList"></div>
+    </div>
+  </section>
+
+  <!-- الاتفاقات -->
+  <section class="screen hidden" id="screen-agreements">
+    <div class="card">
+      <h2>📋 اتفاقاتي</h2>
+      <p class="hint">مراحل الاتفاق: طلب ← تأكيد ← تذكير ← حضور.</p>
+      <div id="agreementsList"></div>
+      <p class="empty" id="noAgreements">لسه مفيش اتفاقات — اختر حالة من قايمة الحالات واحجزها.</p>
+    </div>
+
+    <div class="card">
+      <h2>⚠️ بلاغ مخالفة</h2>
+      <p class="hint">لو حالة رفضت أو اتأخرت بعد الاتفاق، اعمل بلاغ. النظام متدرج وعادل، والحالة لها حق الرد وتوضيح ظرفها.</p>
+      <label>الحالة:
+        <select id="reportPatient"></select>
+      </label>
+      <label>نوع المخالفة:
+        <select id="reportType">
+          <option value="refused_after_confirm">رفض بعد التأكيد النهائي — 3 نقاط</option>
+          <option value="no_show">عدم حضور بعد التأكيد — 3 نقاط</option>
+          <option value="late_cancel">إلغاء متأخر (قبل الامتحان بأقل من 24 ساعة) — نقطتان</option>
+          <option value="rude">إساءة في التعامل — نقطتان</option>
+          <option value="late_over_hour">تأخير أكثر من ساعة — نقطة واحدة</option>
+        </select>
+      </label>
+      <label>تفاصيل:
+        <textarea id="reportDetails" rows="2" placeholder="اكتب اللي حصل باختصار…"></textarea>
+      </label>
+      <button class="btn btn-danger" id="reportBtn">📝 إرسال البلاغ</button>
+      <p class="msg" id="reportMsg"></p>
+      <div id="reportsList"></div>
+    </div>
+  </section>
+
+  <!-- الشات -->
+  <section class="screen hidden" id="screen-chat">
+    <div class="card">
+      <h2>💬 الشات قبل الامتحان</h2>
+      <p class="hint">التواصل الأساسي من الشات الداخلي — رقم التليفون لا يظهر قبل تأكيد الطرفين.</p>
+      <label>الاتفاق:
+        <select id="chatAgreement"></select>
+      </label>
+      <div class="chat-box" id="chatBox"></div>
+      <div class="chat-input">
+        <input type="text" id="chatText" placeholder="اكتب رسالتك…">
+        <button class="btn btn-primary" id="chatSendBtn">إرسال</button>
+      </div>
+      <p class="hint" id="phoneHint">📞 رقم التليفون مخفي — يظهر بعد تأكيد الطرفين.</p>
+      <div class="quick">
+        <button class="chip" data-quick="أهلاً بحضرتك، أنا دكتور الامتياز، وهنرتب معاد الامتحان.">👋 ترحيب</button>
+        <button class="chip" data-quick="الامتحان يوم {date} في المستشفى، ممكن تأكد الحضور؟">📅 تأكيد المعاد</button>
+        <button class="chip" data-quick="شكراً لتعاونك، وأي سؤال أنا موجود.">🙏 شكر</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- تطوع -->
+  <section class="screen hidden" id="screen-volunteer">
+    <div class="card">
+      <h2>🤝 تطوع كمريض</h2>
+      <h3>حقوقك</h3>
+      <ul>
+        <li>مشاركتك تطوعية بالكامل، ومن حقك تنسحب في أي وقت قبل التأكيد النهائي من غير أي عقوبة.</li>
+        <li>بياناتك الطبية وأرقامك لا تظهر إلا بعد تأكيد الطرفين، وبأقل قدر ممكن.</li>
+        <li>المقابلة في مكان طبي معروف: مستشفى أو عيادة، مش مكان خاص.</li>
+        <li>من حقك ترد على أي بلاغ وتوضح ظرفك قبل أي بلوك.</li>
+      </ul>
+      <h3>التزاماتك بعد التأكيد</h3>
+      <ul>
+        <li>الحضور في المعاد المتفق عليه، أو الاعتذار بدري عشان الدكتور يلاقي بديل.</li>
+        <li>الالتزام بالمعاد والمكان المتفق عليهم.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>📝 تسجيل حالة متطوعة</h2>
+      <label>الاسم الأول:
+        <input type="text" id="volName" placeholder="مثال: محمد">
+      </label>
+      <label>الحالة العامة:
+        <select id="volDiag">
+          <option>سكر</option>
+          <option>ضغط</option>
+          <option>باطنة</option>
+          <option>قلب</option>
+        </select>
+      </label>
+      <label>المنطقة:
+        <select id="volArea">
+          <option>القاهرة</option>
+          <option>الجيزة</option>
+          <option>القليوبية</option>
+          <option>الإسكندرية</option>
+        </select>
+      </label>
+      <label>الأيام والأوقات المتاحة:
+        <input type="text" id="volTimes" placeholder="مثال: السبت والأحد صباحاً">
+      </label>
+      <label class="consent">
+        <input type="checkbox" id="volConsent">
+        أوافق صراحةً على المشاركة كمريض متطوع، وأعرف إن من حقي الانسحاب قبل التأكيد النهائي من غير عقوبة.
+      </label>
+      <button class="btn btn-primary" id="volBtn">✅ سجّلني كمتطوع</button>
+      <p class="msg" id="volMsg"></p>
+    </div>
+  </section>
+
+  <!-- الخصوصية -->
+  <section class="screen hidden" id="screen-privacy">
+    <div class="card">
+      <h2>🔒 الخصوصية والسلامة</h2>
+      <ul>
+        <li>لا شيء حساس يظهر إلا بعد تأكيد الطرفين، وبأقل قدر ممكن.</li>
+        <li>رقم التليفون مخفي تماماً قبل الاتفاق — التواصل من الشات الداخلي.</li>
+        <li>تفاصيل الحالة الصحية: النوع العام بس في الأول (سكر / ضغط…)، والتفاصيل اللي المريض يوافق يشاركها مع الدكتور.</li>
+        <li>الاسم الكامل يظهر يوم المقابلة للتعرف، والمنطقة العامة بس قبلها.</li>
+        <li>ممنوع بيع أو مشاركة أي بيانات طبية مع أي طرف ثالث.</li>
+        <li>المقابلة في مكان طبي معروف: مستشفى أو عيادة، مش مكان خاص.</li>
+        <li>بلاغات الإساءة تتراجع بسرعة، وحساب المخالف يتوقف لحد انتهاء المراجعة.</li>
+        <li>نفس قواعد الإنذار والبلوك تنطبق على الدكتور لو ألغى حالة اتفق معاها من غير سبب.</li>
+      </ul>
+      <h3>🚫 نظام البلوك المتدرج</h3>
+      <table class="block-table">
+        <tr><th>النقاط</th><th>الإجراء</th></tr>
+        <tr><td>1 – 2</td><td>⚠️ تنبيه / إنذار رسمي يظهر في الملف</td></tr>
+        <tr><td>3 – 4</td><td>🚫 بلوك مؤقت 30 يوم — يتوقف الحساب عن استقبال طلبات جديدة</td></tr>
+        <tr><td>5 فأكثر</td><td>⛔ بلوك دائم — يحتاج مراجعة من إدارة التطبيق</td></tr>
+      </table>
+      <p class="hint">البلوك مش من أول غلطة، والحالة لها حق الرد وتوضيح ظرفها قبل أي إجراء نهائي.</p>
+      <button class="btn" id="resetBtn">🔄 إعادة تعيين بيانات النسخة التجريبية</button>
+    </div>
+  </section>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
